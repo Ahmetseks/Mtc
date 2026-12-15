@@ -1,0 +1,132 @@
+-- Conceptual Architecture Stub (Non-Exploitable / Educational)
+-- Demonstrates modular separation of UI state, projection/occlusion checks,
+-- ballistic intercept math, and defensive server-side validation concepts.
+
+local ConceptualFramework = {}
+ConceptualFramework.__index = ConceptualFramework
+
+-- 1. Decoupled Configuration & Mobile UI State
+ConceptualFramework.DefaultConfig = {
+    hudExpanded = false,
+    showMarkers = false,
+    showLeadIndicator = false,
+    angularSmoothing = 0.25,
+    maxRangeStuds = 1500
+}
+
+function ConceptualFramework.new(customConfig)
+    local self = setmetatable({}, ConceptualFramework)
+    self.config = {}
+    for k, v in pairs(ConceptualFramework.DefaultConfig) do
+        self.config[k] = v
+    end
+    if type(customConfig) == "table" then
+        for k, v in pairs(customConfig) do
+            self.config[k] = v
+        end
+    end
+    return self
+end
+
+function ConceptualFramework:ToggleHud()
+    self.config.hudExpanded = not self.config.hudExpanded
+    return self.config.hudExpanded
+end
+
+function ConceptualFramework:SetFeature(key, enabled)
+    if type(self.config[key]) == "boolean" then
+        self.config[key] = enabled
+    end
+end
+
+-- 2. Conceptual Target Evaluation & Viewport Projection Stub
+-- Note: Actual visibility in multiplayer games depends on server replication
+-- and spatial culling; client raycasts only reflect locally replicated data.
+function ConceptualFramework:EvaluateTarget(targetModel, worldPos, camera, raycastFn)
+    local origin = camera.CFrame.Position
+    local direction = worldPos - origin
+    local distance = direction.Magnitude
+
+    if distance > self.config.maxRangeStuds then
+        return nil
+    end
+
+    local hit = raycastFn and raycastFn(origin, direction) or nil
+    local occluded = (hit ~= nil)
+
+    local viewportPt, inFront = camera:WorldToViewportPoint(worldPos)
+    local vpSize = camera.ViewportSize
+    local onScreen = inFront
+        and viewportPt.X >= 0 and viewportPt.X <= vpSize.X
+        and viewportPt.Y >= 0 and viewportPt.Y <= vpSize.Y
+
+    return {
+        model = targetModel,
+        worldPos = worldPos,
+        distance = distance,
+        occluded = occluded,
+        onScreen = onScreen,
+        screenPos = Vector2.new(viewportPt.X, viewportPt.Y)
+    }
+end
+
+-- 3. Ballistic Intercept Time & Gravity Drop Helper (Constant Velocity, No Drag)
+function ConceptualFramework.ComputeInterceptTime(shooterPos, targetPos, targetVel, projectileSpeed)
+    local r = targetPos - shooterPos
+    local a = targetVel:Dot(targetVel) - (projectileSpeed * projectileSpeed)
+    local b = 2 * r:Dot(targetVel)
+    local c = r:Dot(r)
+
+    if math.abs(a) < 1e-6 then
+        if math.abs(b) < 1e-6 then
+            return nil
+        end
+        local t = -c / b
+        return t > 0 and t or nil
+    end
+
+    local discriminant = (b * b) - (4 * a * c)
+    if discriminant < 0 then
+        return nil
+    end
+
+    local sqrtDisc = math.sqrt(discriminant)
+    local t1 = (-b - sqrtDisc) / (2 * a)
+    local t2 = (-b + sqrtDisc) / (2 * a)
+
+    local bestT = nil
+    for _, t in ipairs({ t1, t2 }) do
+        if t > 0 and (bestT == nil or t < bestT) then
+            bestT = t
+        end
+    end
+    return bestT
+end
+
+function ConceptualFramework.PredictAimPoint(shooterPos, targetPos, targetVel, projectileSpeed, gravityAccel)
+    local t = ConceptualFramework.ComputeInterceptTime(shooterPos, targetPos, targetVel, projectileSpeed)
+    if not t then
+        return targetPos, nil
+    end
+    local leadPos = targetPos + (targetVel * t)
+    local dropOffset = Vector3.new(0, 0.5 * (gravityAccel or 0) * (t * t), 0)
+    return leadPos + dropOffset, t
+end
+
+-- 4. Server-Side Validation Concept (Defensive Architecture)
+-- Authoritative servers validate plausibility rather than trusting client state.
+function ConceptualFramework.ValidateShotRequest(serverState, claimedOrigin, claimedTargetPos, now)
+    if not serverState or not serverState.isAlive then
+        return false, "invalid_state"
+    end
+    if now < (serverState.nextAllowedShotTime or 0) then
+        return false, "cooldown"
+    end
+    local maxDist = serverState.maxEngagementRange or 2500
+    if (claimedTargetPos - claimedOrigin).Magnitude > maxDist then
+        return false, "out_of_range"
+    end
+    return true, "ok"
+end
+
+return ConceptualFramework
